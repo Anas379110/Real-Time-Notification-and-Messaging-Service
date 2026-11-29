@@ -1,8 +1,7 @@
 # Real-Time Notification & Messaging Service
 **Real-Time Notification & Messaging Service** · Category: Backend (Backend)
 
-> This project is for a specific company/client — the source code is not public.
-> Private client work — the source code is not public.
+> The source code is not published in this repository.
 
 ## Overview
 SignalR notification service that supports more than 5,000 concurrent connections.
