@@ -56,3 +56,51 @@ def test_bad_ws_token_rejected():
             assert False
     except Exception:
         pass
+
+
+def test_ably_jwt_and_publish(monkeypatch):
+    import base64, hashlib, hmac, json, asyncio, httpx
+    from app import realtime
+    key = "appid.keyid:topsecretvalue"
+    tok = realtime.make_token(7, key=key, now=1000)
+    h, c, sg = tok.split(".")
+    pad = lambda x: x + "=" * (-len(x) % 4)
+    assert json.loads(base64.urlsafe_b64decode(pad(h)))["kid"] == "appid.keyid"
+    claims = json.loads(base64.urlsafe_b64decode(pad(c)))
+    assert json.loads(claims["x-ably-capability"]) == {"inbox:7": ["subscribe"]}
+    assert claims["exp"] - claims["iat"] == 3600
+    good = base64.urlsafe_b64encode(hmac.new(b"topsecretvalue", (h + "." + c).encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+    assert sg == good
+    seen = {}
+    def handler(req):
+        seen["url"] = str(req.url); seen["body"] = json.loads(req.content); seen["auth"] = req.headers["authorization"].startswith("Basic ")
+        return httpx.Response(201, json=[])
+    monkeypatch.setattr(realtime, "ABLY_KEY", key)
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as cl:
+            return await realtime.publish_many([(1, {"id": 5}), (2, {"id": 6})], client=cl)
+    assert asyncio.run(go()) == 2
+    assert seen["url"].endswith("/messages") and seen["auth"]
+    assert seen["body"][0]["channels"] == ["inbox:1"] and len(seen["body"]) == 2
+
+
+def test_token_endpoint_off_without_key():
+    r = c.get("/api/realtime/token", headers={"x-user-token": "x"})
+    assert r.status_code == 404
+
+
+def test_notify_publishes_via_ably_when_configured(monkeypatch):
+    from app import realtime
+    got = []
+    async def fake(pairs, client=None):
+        got.extend(pairs); return len(pairs)
+    monkeypatch.setattr(realtime, "ABLY_KEY", "a.b:c")
+    monkeypatch.setattr(realtime, "publish_many", fake)
+    h, t = user("ablyuser")
+    c.post("/api/channels", json={"name": "ablych"}, headers=A)
+    c.post("/api/subscriptions", json={"channel": "ablych"}, headers=h)
+    r = c.post("/api/notify", json={"channel": "ablych", "body": "hello"}, headers=A)
+    assert r.status_code == 201 and r.json()["delivered_live"] == 1 and got and got[0][1]["body"] == "hello"
+    tk = c.get("/api/realtime/token", headers=h)
+    assert tk.status_code == 200 and tk.json()["channel"].startswith("inbox:")
+    assert c.get("/health").json()["live_transport"] == "ably"

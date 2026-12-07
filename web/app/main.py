@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from .db import engine, Session, Base
 from .models import User, Channel, Subscription, Item
+from . import realtime
 
 Base.metadata.create_all(engine)
 app = FastAPI(title="Notification & Messaging Service", description="Channels, notifications, direct messages, inbox with read state, live delivery over WebSocket.")
@@ -40,6 +41,8 @@ def item_json(i):
 
 
 async def push(user_id, payload):
+    if realtime.enabled():
+        return await realtime.publish_many([(user_id, payload)])
     n = 0
     for ws in list(live.get(user_id, ())):
         try:
@@ -71,7 +74,7 @@ class MsgIn(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "admin_configured": bool(ADMIN_TOKEN), "live_connections": sum(len(v) for v in live.values())}
+    return {"status": "ok", "admin_configured": bool(ADMIN_TOKEN), "live_transport": "ably" if realtime.enabled() else "in-process-websocket", "live_connections": sum(len(v) for v in live.values())}
 
 
 @app.post("/api/users", status_code=201)
@@ -128,8 +131,11 @@ async def notify(b: NotifyIn, x_admin_token: str = Header(None)):
         s.commit()
         payloads = [(uid, item_json(it)) for uid, it in out]
     delivered = 0
-    for uid, p in payloads:
-        delivered += 1 if await push(uid, p) else 0
+    if realtime.enabled():
+        delivered = await realtime.publish_many(payloads)
+    else:
+        for uid, p in payloads:
+            delivered += 1 if await push(uid, p) else 0
     return {"recipients": len(payloads), "delivered_live": delivered, "stored_for_offline": len(payloads) - delivered}
 
 
@@ -145,6 +151,15 @@ async def send_message(b: MsgIn, x_user_token: str = Header(None)):
         p = item_json(it); uid = to.id
     n = await push(uid, p)
     return {"id": p["id"], "delivered_live": bool(n)}
+
+
+@app.get("/api/realtime/token")
+def realtime_token(x_user_token: str = Header(None)):
+    if not realtime.enabled():
+        raise HTTPException(404, "hosted realtime is not configured; use /ws")
+    with Session() as s:
+        u = user_from(s, x_user_token)
+        return {"token": realtime.make_token(u.id), "channel": realtime.channel_for(u.id), "ttl": 3600}
 
 
 @app.get("/api/inbox")

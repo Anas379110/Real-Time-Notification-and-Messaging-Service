@@ -9,7 +9,7 @@ Notification and messaging service: channels, subscriptions, direct messages and
 ## Highlights
 - Live delivery over WebSocket, with an inbox for offline users
 - Channels, subscriptions and direct messages
-- Docker image, deployed on a free Render service
+- Docker image, deployed on a free host. Live delivery in production goes through Ably's free plan (no card, 500 concurrent connections, 6M messages a month); the API runs as plain HTTP
 
 ## Role
 Backend Developer: design and build backend services and APIs, manage databases and caching, implement authentication and security, and optimize performance.
@@ -27,7 +27,7 @@ What it does:
 - Anyone can create a user and gets a token (stored as a hash, shown once).
 - Staff (with the `ADMIN_TOKEN`) create channels and publish notifications to a channel.
 - Users subscribe to channels and send direct messages to other users.
-- Every notification or message is stored in the recipient's inbox (with read/unread state). Users who are connected over WebSocket (`/ws?token=...`) also receive it live.
+- Every notification or message is stored in the recipient's inbox (with read/unread state). Connected users also receive it live. Two transports: with `ABLY_API_KEY` set, the service publishes to a per-user Ably channel and browsers subscribe directly with a short-lived JWT from `/api/realtime/token` (limited to subscribing to their own channel). Without it, an in-process WebSocket (`/ws?token=...`) is used, single instance only.
 - Interactive API docs (Swagger) at `/docs`. Channels, users and messages start empty.
 
 Measured locally (SQLite, in-process test client, 100 live WebSocket connections, one publish): median 23 ms until all 100 connections received it (max 27 ms over 15 publishes). This is not a load test and says nothing about 5,000 connections or production behavior.
