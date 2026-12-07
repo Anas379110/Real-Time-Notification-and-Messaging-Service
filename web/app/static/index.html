@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Notification &amp; Messaging Service</title>
+<meta property="og:title" content="Notification & Messaging Service"><meta property="og:description" content="Channels, notifications, direct messages and an inbox with read state, delivered live over WebSocket. Interactive docs at /docs."><meta property="og:image" content="https://raw.githubusercontent.com/Anas379110/Real-Time-Notification-and-Messaging-Service/main/web/app/static/preview.png"><meta property="og:type" content="website">
+<style>body{font-family:system-ui;margin:0;background:#f4f5f8;color:#1f2430}header{background:#2b2d6e;color:#fff;padding:16px 24px;display:flex;justify-content:space-between}header a{color:#cfd3ff}main{max-width:980px;margin:auto;padding:20px}
+.p{background:#fff;border-radius:10px;padding:16px;margin-bottom:14px}input,button{padding:8px;font:inherit;margin:3px}button{background:#4547b8;color:#fff;border:0;border-radius:6px;cursor:pointer}small{color:#667}
+.it{border-bottom:1px solid #e6e8ee;padding:8px 0;font-size:14px}.k{font-size:11px;background:#eceeff;border-radius:4px;padding:1px 6px;margin-right:6px}.unread{font-weight:600}</style></head><body>
+<header><b>Notification &amp; Messaging Service</b><a href="/docs">API docs (Swagger)</a></header><main>
+<div class="p"><b>1. Join</b> <span id="who"><small>not joined</small></span><br><input id="nm" placeholder="name (letters, digits)"><button onclick="join()">Create user</button><small> the token is kept in this browser only</small></div>
+<div class="p"><b>2. Channels</b> <small>(created with the staff token via the API)</small><div id="chs"></div></div>
+<div class="p"><b>3. Live feed</b> <small id="st">disconnected</small><div id="feed"><small>Nothing yet. Subscribe to a channel, then publish to it.</small></div></div>
+<div class="p"><b>Send a direct message</b><br><input id="to" placeholder="user name"><input id="mb" placeholder="message"><button onclick="send()">Send</button></div>
+</main><script>
+let T=localStorage.nt||"",ws;const $=i=>document.getElementById(i);
+async function api(p,o={}){o.headers=Object.assign({"content-type":"application/json","X-User-Token":T},o.headers||{});const r=await fetch(p,o);return r.json()}
+function row(i,pre){const d=document.createElement("div");d.className="it"+(i.read?"":" unread");d.innerHTML='<span class="k"></span><span class="t"></span> <small class="m"></small>';d.querySelector(".k").textContent=i.kind==="message"?"from "+i.from:"#"+i.channel;d.querySelector(".t").textContent=(i.title?i.title+": ":"")+i.body;d.querySelector(".m").textContent=i.created;$("feed").prepend(d)}
+async function join(){const r=await api("/api/users",{method:"POST",body:JSON.stringify({name:$("nm").value})});if(r.token){T=r.token;localStorage.nt=T;$("who").textContent=" joined as "+r.name;connect();load()}else $("who").textContent=" "+(r.detail&&JSON.stringify(r.detail)||"error")}
+async function load(){const c=await (await fetch("/api/channels")).json();$("chs").innerHTML="";c.forEach(x=>{const b=document.createElement("button");b.textContent="Subscribe #"+x.name;b.onclick=()=>api("/api/subscriptions",{method:"POST",body:JSON.stringify({channel:x.name})}).then(()=>b.textContent="Subscribed #"+x.name);$("chs").append(b)});if(!c.length)$("chs").innerHTML="<small>No channels yet.</small>";if(T){const b=await api("/api/inbox");if(Array.isArray(b)&&b.length){$("feed").innerHTML="";b.reverse().forEach(row)}}}
+function connect(){if(!T)return;ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws?token="+T);ws.onopen=()=>$("st").textContent="connected";ws.onclose=()=>$("st").textContent="disconnected";ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)row(m)}}
+async function send(){const r=await api("/api/messages",{method:"POST",body:JSON.stringify({to:$("to").value,body:$("mb").value})});$("mb").value=r.detail?JSON.stringify(r.detail):""}
+load();connect();
+</script></body></html>
