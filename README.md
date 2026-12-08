@@ -43,3 +43,11 @@ docker run -p 8000:8000 -e ADMIN_TOKEN=change-me-please notify-service
 ```
 
 Set `DATABASE_URL` to use PostgreSQL; without it the service uses a local SQLite file. Tests: `cd web && python -m pytest tests`.
+
+## Hosted instance
+
+Live: https://notify-messaging-dd7ab.containers.snapdeploy.app (SnapDeploy free plan, PostgreSQL on Neon, live delivery through Ably).
+
+Checked on the hosted instance: `/health` returns `status: ok` with `live_transport: ably`, `/api/inbox` and `/api/realtime/token` return 401 without a user token, the page returns 200.
+
+Limits of the free host: the container sleeps after 15 minutes without traffic and wakes in about a minute on the next visit, the plan allows 100 running hours a month, and deploys are limited to 5 per 12 hours. The hosted instance runs from a Python zip upload (same `app/`, `requirements.txt` and start command as the Dockerfile) because the free host builds from an upload, not from this repo's Dockerfile; the Dockerfile is the supported way to run it elsewhere.
