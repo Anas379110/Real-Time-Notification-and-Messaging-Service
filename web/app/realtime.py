@@ -40,20 +40,47 @@ def make_token(user_id, ttl=3600, key=None, now=None):
     return msg + "." + _b64(sig)
 
 
+async def _server_token(client):
+    """MAU accounts require identified clients: basic-auth publish is rejected (40161).
+    Mint a short-lived token with clientId notify-server and publish as Bearer."""
+    global _tok_cache
+    now = int(time.time() * 1000)
+    if _tok_cache and _tok_cache[1] > now + 5000:
+        return _tok_cache[0]
+    name = ABLY_KEY.split(":", 1)[0]
+    r = await client.post(f"{ABLY_REST}/keys/{name}/requestToken",
+                          json={"keyName": name, "timestamp": now, "ttl": 3600000,
+                                "clientId": "notify-server",
+                                "capability": json.dumps({"inbox:*": ["publish", "subscribe"]})},
+                          auth=tuple(ABLY_KEY.split(":", 1)))
+    r.raise_for_status()
+    t = r.json()
+    _tok_cache = (t["token"], int(t.get("expires", now + 60000)))
+    return _tok_cache[0]
+
+
+_tok_cache = None
+
+
 async def publish_many(pairs, client=None):
-    """pairs: [(user_id, payload)]. One POST per user channel to Ably REST.
+    """pairs: [(user_id, payload)]. One POST per user channel to Ably REST, token auth.
     Returns how many were accepted for publish. Failures are logged, never swallowed."""
     if not pairs:
         return 0
-    name, secret = ABLY_KEY.split(":", 1)
     own = client is None
     client = client or httpx.AsyncClient(timeout=10)
     delivered = 0
     try:
+        try:
+            token = await _server_token(client)
+        except Exception as e:
+            print(f"[realtime] Ably token request failed: {type(e).__name__} {e}", flush=True)
+            return 0
         for u, p in pairs:
             try:
                 r = await client.post(f"{ABLY_REST}/channels/{channel_for(u)}/messages",
-                                      json={"name": "item", "data": json.dumps(p)}, auth=(name, secret))
+                                      json={"name": "item", "data": json.dumps(p), "clientId": "notify-server"},
+                                      headers={"Authorization": f"Bearer {token}"})
                 if r.status_code < 300:
                     delivered += 1
                 else:

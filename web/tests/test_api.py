@@ -73,16 +73,21 @@ def test_ably_jwt_and_publish(monkeypatch):
     assert sg == good
     calls = []
     def handler(req):
-        calls.append((str(req.url), json.loads(req.content), req.headers["authorization"].startswith("Basic ")))
+        if str(req.url).endswith("/requestToken"):
+            calls.append((str(req.url), json.loads(req.content), req.headers["authorization"].startswith("Basic ")))
+            return httpx.Response(200, json={"token": "faketoken", "expires": 99999999999999})
+        calls.append((str(req.url), json.loads(req.content), req.headers["authorization"].startswith("Bearer ")))
         return httpx.Response(201, json={})
     monkeypatch.setattr(realtime, "ABLY_KEY", key)
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as cl:
             return await realtime.publish_many([(1, {"id": 5}), (2, {"id": 6})], client=cl)
     assert asyncio.run(go()) == 2
-    assert [u for u, _, _ in calls] == ["https://rest.ably.io/channels/inbox:1/messages",
-                                        "https://rest.ably.io/channels/inbox:2/messages"]
-    assert all(auth for _, _, auth in calls) and calls[0][1]["name"] == "item"
+    assert [u for u, _, _ in calls if "/channels/" in u] == ["https://rest.ably.io/channels/inbox:1/messages",
+                                                              "https://rest.ably.io/channels/inbox:2/messages"]
+    assert all(auth for _, _, auth in calls)
+    pubs = [c for c in calls if "/channels/" in c[0]]
+    assert all(c[1]["name"] == "item" and c[1]["clientId"] == "notify-server" for c in pubs)
 
 
 def test_token_endpoint_off_without_key():
