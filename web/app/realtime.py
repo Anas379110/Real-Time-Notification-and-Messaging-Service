@@ -13,7 +13,7 @@ import time
 import httpx
 
 ABLY_KEY = os.environ.get("ABLY_API_KEY", "")
-ABLY_REST = os.environ.get("ABLY_REST_URL", "https://main.realtime.ably.net")
+ABLY_REST = os.environ.get("ABLY_REST_URL", "https://rest.ably.io")
 
 
 def enabled():
@@ -41,20 +41,26 @@ def make_token(user_id, ttl=3600, key=None, now=None):
 
 
 async def publish_many(pairs, client=None):
-    """pairs: [(user_id, payload)]. One batch request to Ably. Returns how many were accepted for publish."""
+    """pairs: [(user_id, payload)]. One POST per user channel to Ably REST.
+    Returns how many were accepted for publish. Failures are logged, never swallowed."""
     if not pairs:
         return 0
-    name = ABLY_KEY.split(":", 1)[0]
-    specs = [{"channels": [channel_for(u)], "messages": {"name": "item", "data": json.dumps(p)}} for u, p in pairs]
+    name, secret = ABLY_KEY.split(":", 1)
     own = client is None
     client = client or httpx.AsyncClient(timeout=10)
+    delivered = 0
     try:
-        r = await client.post(ABLY_REST + "/messages", json=specs, auth=(name, ABLY_KEY.split(":", 1)[1]))
-        if r.status_code >= 300:
-            return 0
-        return len(pairs)
-    except Exception:
-        return 0
+        for u, p in pairs:
+            try:
+                r = await client.post(f"{ABLY_REST}/channels/{channel_for(u)}/messages",
+                                      json={"name": "item", "data": json.dumps(p)}, auth=(name, secret))
+                if r.status_code < 300:
+                    delivered += 1
+                else:
+                    print(f"[realtime] Ably publish failed for {channel_for(u)}: HTTP {r.status_code} {r.text[:200]}", flush=True)
+            except Exception as e:
+                print(f"[realtime] Ably publish error for {channel_for(u)}: {type(e).__name__} {e}", flush=True)
+        return delivered
     finally:
         if own:
             await client.aclose()

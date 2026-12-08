@@ -71,17 +71,18 @@ def test_ably_jwt_and_publish(monkeypatch):
     assert claims["exp"] - claims["iat"] == 3600
     good = base64.urlsafe_b64encode(hmac.new(b"topsecretvalue", (h + "." + c).encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
     assert sg == good
-    seen = {}
+    calls = []
     def handler(req):
-        seen["url"] = str(req.url); seen["body"] = json.loads(req.content); seen["auth"] = req.headers["authorization"].startswith("Basic ")
-        return httpx.Response(201, json=[])
+        calls.append((str(req.url), json.loads(req.content), req.headers["authorization"].startswith("Basic ")))
+        return httpx.Response(201, json={})
     monkeypatch.setattr(realtime, "ABLY_KEY", key)
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as cl:
             return await realtime.publish_many([(1, {"id": 5}), (2, {"id": 6})], client=cl)
     assert asyncio.run(go()) == 2
-    assert seen["url"].endswith("/messages") and seen["auth"]
-    assert seen["body"][0]["channels"] == ["inbox:1"] and len(seen["body"]) == 2
+    assert [u for u, _, _ in calls] == ["https://rest.ably.io/channels/inbox:1/messages",
+                                        "https://rest.ably.io/channels/inbox:2/messages"]
+    assert all(auth for _, _, auth in calls) and calls[0][1]["name"] == "item"
 
 
 def test_token_endpoint_off_without_key():
